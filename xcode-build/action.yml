@@ -1,0 +1,28 @@
+name: xcode-build
+description: Builds one Xcode scheme without signing, with derived data of its own for each project
+
+inputs:
+  kind:
+    description: project or workspace
+    required: true
+  path:
+    description: Path of the .xcodeproj or .xcworkspace in the repository
+    required: true
+  scheme:
+    description: Scheme name
+    required: true
+  destination:
+    description: xcodebuild destination
+    required: false
+    default: generic/platform=iOS Simulator
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        KIND: ${{ inputs.kind }}
+        PROJ: ${{ inputs.path }}
+        SCHEME: ${{ inputs.scheme }}
+        DEST: ${{ inputs.destination }}
+      run: bash "$GITHUB_ACTION_PATH/xcode-build.sh"
