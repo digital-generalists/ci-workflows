@@ -6,7 +6,7 @@ Shared GitHub Actions building blocks. Five composite actions:
 |---|---|
 | `gate` | Turns every job that `ci-ok` needs into one pass or fail |
 | `changes` | Says whether a costly build is needed for the files that changed |
-| `xcode-build` | Builds one Xcode scheme without signing |
+| `xcode-build` | Builds or tests one Xcode scheme without signing |
 | `test-count` | States how many tests ran and how many were skipped |
 | `coverage` | Shows the coverage of a run, without ever failing it |
 
@@ -120,8 +120,8 @@ well.
 
 ## xcode-build
 
-Builds one scheme with `CODE_SIGNING_ALLOWED=NO`, so it needs no certificate or
-profile. It runs no tests. Use it on a macOS runner, after a checkout.
+Builds or tests one scheme with `CODE_SIGNING_ALLOWED=NO`, so it needs no
+certificate or profile. Use it on a macOS runner, after a checkout.
 
 | Input | Required | Meaning |
 |---|---|---|
@@ -129,6 +129,11 @@ profile. It runs no tests. Use it on a macOS runner, after a checkout.
 | `path` | yes | Path of the `.xcodeproj` or `.xcworkspace` in the repository |
 | `scheme` | yes | Scheme name. It may contain spaces |
 | `destination` | no, default `generic/platform=iOS Simulator` | `xcodebuild` destination |
+| `action` | no, default `build` | `build` or `test` |
+
+| Output | Meaning |
+|---|---|
+| `result-bundle` | Path of the `.xcresult`. Set for `action: test` only |
 
 ```yaml
   xcode:
@@ -152,14 +157,44 @@ profile. It runs no tests. Use it on a macOS runner, after a checkout.
 Build several schemes as several steps of one job, which saves repeating the
 runner setup.
 
+### Testing
+
+With `action: test` the scheme's tests run, with coverage collected and the
+results written to a bundle under `RUNNER_TEMP`. Name a real simulator as
+`destination`, one that the runner image has; a `generic/` destination can run
+no test and is refused. Testing a scheme builds it, so do not build it again in
+another step.
+
+```yaml
+      - name: Run the tests
+        id: test
+        uses: digital-generalists/ci-workflows/xcode-build@v1
+        with:
+          kind: project
+          path: App/App.xcodeproj
+          scheme: App
+          action: test
+          destination: platform=iOS Simulator,name=iPhone 17,OS=27.2
+      - if: ${{ !cancelled() }}
+        uses: digital-generalists/ci-workflows/test-count@v1
+        with:
+          format: xcresult
+          path: ${{ steps.test.outputs.result-bundle }}
+          outcome: ${{ steps.test.outcome }}
+          label: xcode
+```
+
+The output is set before the tests start, so a failed run can be counted too.
+
 **Every project gets its own derived-data folder.** The schemes of one project
 share it, and no two projects do. With a shared folder, a framework built by one
 project can shadow the copy another project links, and the dependent project
 then fails to build although nothing is wrong with it.
 
-The step fails when `xcodebuild` fails. It ends with status 2, without building,
-when `kind` is something else, when `path` is not a folder in the repository, or
-when `scheme` or `destination` is empty.
+The step fails when `xcodebuild` fails. It ends with status 2, without running
+it, when `kind` or `action` is something else, when `path` is not a folder in the
+repository, when `scheme` or `destination` is empty, or when a test is asked for
+on a `generic/` destination.
 
 ## test-count
 
