@@ -1,5 +1,5 @@
 name: xcode-build
-description: Builds one Xcode scheme without signing, with derived data of its own for each project
+description: Builds or tests one Xcode scheme without signing, with derived data of its own for each project
 
 inputs:
   kind:
@@ -12,15 +12,26 @@ inputs:
     description: Scheme name
     required: true
   destination:
-    description: xcodebuild destination
+    description: xcodebuild destination; action test needs a real simulator, not generic/...
     required: false
     default: generic/platform=iOS Simulator
+  action:
+    description: build or test
+    required: false
+    default: build
+
+outputs:
+  result-bundle:
+    description: Path of the .xcresult, set for action test only
+    value: ${{ steps.xcodebuild.outputs.result-bundle }}
 
 runs:
   using: composite
   steps:
-    - shell: bash
+    - id: xcodebuild
+      shell: bash
       env:
+        XCODE_ACTION: ${{ inputs.action }}
         KIND: ${{ inputs.kind }}
         PROJ: ${{ inputs.path }}
         SCHEME: ${{ inputs.scheme }}

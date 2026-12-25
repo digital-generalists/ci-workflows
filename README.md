@@ -1,12 +1,15 @@
 # ci-workflows
 
-Shared GitHub Actions building blocks. Three composite actions:
+Shared GitHub Actions building blocks. Six composite actions:
 
 | Action | What it does |
 |---|---|
 | `gate` | Turns every job that `ci-ok` needs into one pass or fail |
 | `changes` | Says whether a costly build is needed for the files that changed |
-| `xcode-build` | Builds one Xcode scheme without signing |
+| `xcode-build` | Builds or tests one Xcode scheme without signing |
+| `xcode-coverage` | Turns the coverage of an Xcode test run into a file that `coverage` reads |
+| `test-count` | States how many tests ran and how many were skipped |
+| `coverage` | Shows the coverage of a run, without ever failing it |
 
 ## Referencing these actions
 
@@ -118,8 +121,8 @@ well.
 
 ## xcode-build
 
-Builds one scheme with `CODE_SIGNING_ALLOWED=NO`, so it needs no certificate or
-profile. It runs no tests. Use it on a macOS runner, after a checkout.
+Builds or tests one scheme with `CODE_SIGNING_ALLOWED=NO`, so it needs no
+certificate or profile. Use it on a macOS runner, after a checkout.
 
 | Input | Required | Meaning |
 |---|---|---|
@@ -127,6 +130,11 @@ profile. It runs no tests. Use it on a macOS runner, after a checkout.
 | `path` | yes | Path of the `.xcodeproj` or `.xcworkspace` in the repository |
 | `scheme` | yes | Scheme name. It may contain spaces |
 | `destination` | no, default `generic/platform=iOS Simulator` | `xcodebuild` destination |
+| `action` | no, default `build` | `build` or `test` |
+
+| Output | Meaning |
+|---|---|
+| `result-bundle` | Path of the `.xcresult`. Set for `action: test` only |
 
 ```yaml
   xcode:
@@ -150,14 +158,167 @@ profile. It runs no tests. Use it on a macOS runner, after a checkout.
 Build several schemes as several steps of one job, which saves repeating the
 runner setup.
 
+### Testing
+
+With `action: test` the scheme's tests run, with coverage collected and the
+results written to a bundle under `RUNNER_TEMP`. Name a real simulator as
+`destination`, one that the runner image has; a `generic/` destination can run
+no test and is refused. Testing a scheme builds it, so do not build it again in
+another step.
+
+```yaml
+      - name: Run the tests
+        id: test
+        uses: digital-generalists/ci-workflows/xcode-build@v1
+        with:
+          kind: project
+          path: App/App.xcodeproj
+          scheme: App
+          action: test
+          destination: platform=iOS Simulator,name=iPhone 17,OS=27.2
+      - if: ${{ !cancelled() }}
+        uses: digital-generalists/ci-workflows/test-count@v1
+        with:
+          format: xcresult
+          path: ${{ steps.test.outputs.result-bundle }}
+          outcome: ${{ steps.test.outcome }}
+          label: xcode
+```
+
+The output is set before the tests start, so a failed run can be counted too.
+
 **Every project gets its own derived-data folder.** The schemes of one project
 share it, and no two projects do. With a shared folder, a framework built by one
 project can shadow the copy another project links, and the dependent project
 then fails to build although nothing is wrong with it.
 
-The step fails when `xcodebuild` fails. It ends with status 2, without building,
-when `kind` is something else, when `path` is not a folder in the repository, or
-when `scheme` or `destination` is empty.
+The step fails when `xcodebuild` fails. It ends with status 2, without running
+it, when `kind` or `action` is something else, when `path` is not a folder in the
+repository, when `scheme` or `destination` is empty, or when a test is asked for
+on a `generic/` destination.
+
+## xcode-coverage
+
+Turns the coverage in the result bundle of an Xcode test run into an LCOV file,
+which `coverage` can read. Use it on the macOS runner that ran the tests, with
+`if: ${{ !cancelled() }}` so that a failed run is shown too.
+
+| Input | Required | Meaning |
+|---|---|---|
+| `result-bundle` | yes | Path of the `.xcresult`: the output `result-bundle` of `xcode-build` with `action: test` |
+| `output` | yes | LCOV file to write |
+| `exclude` | no, default empty | Extended regular expression on repository paths. Matching files are left out. Several expressions go on one line each |
+
+```yaml
+      - if: ${{ !cancelled() }}
+        uses: digital-generalists/ci-workflows/xcode-coverage@v1
+        with:
+          result-bundle: ${{ steps.test.outputs.result-bundle }}
+          output: ${{ runner.temp }}/coverage/xcode.lcov
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-xcode
+          path: ${{ runner.temp }}/coverage/
+          if-no-files-found: ignore
+          retention-days: 1
+```
+
+Only files of the repository are listed. Files under `Pods/` and files in a folder
+whose name ends in `Tests` are always left out, so that neither third-party code
+nor the tests themselves count towards the figure.
+
+It never fails a run. A missing result bundle, a report that cannot be read and a
+report without a file of the repository give a warning and no file, and
+`coverage` then answers `Coverage: no data` if nothing else was uploaded.
+
+## test-count
+
+Run it after the test step, with `if: ${{ !cancelled() }}` so that it also
+reports after a failure. It prints one line to the log and the run summary:
+`Tests ran: 12, skipped: 1 (go)`.
+
+| Input | Required | Meaning |
+|---|---|---|
+| `format` | yes | `junit` (JUnit XML), `jest` (the file of `jest --json`), `go` (events of `go test -json`), `xcresult` (an Xcode result bundle) or `number` |
+| `path` | yes | Report files, one path or glob per line. For `number`, the number itself |
+| `outcome` | yes | `${{ steps.<id>.outcome }}` of the step that ran the tests |
+| `label` | no, default empty | What was tested, shown in brackets |
+
+```yaml
+      - name: Run the tests
+        id: test
+        run: go test -json ./... >"$RUNNER_TEMP/tests.json"
+      - if: ${{ !cancelled() }}
+        uses: digital-generalists/ci-workflows/test-count@v1
+        with:
+          format: go
+          path: ${{ runner.temp }}/tests.json
+          outcome: ${{ steps.test.outcome }}
+          label: go
+```
+
+Counts from several files are added up. Skipped tests are shown separately and
+are never counted as run.
+
+Zero tests is a normal answer only when the test step succeeded: an empty or
+missing report then prints `Tests ran: 0, skipped: 0` and passes. After any
+other outcome, a report without tests or no report at all fails the step, and so
+does a report that cannot be read. A crash is never shown as a run without
+tests.
+
+## coverage
+
+Collects the coverage files of the run, merges them with
+[octocov](https://github.com/k1LoW/octocov) (a fixed release, checked against its
+checksum), and shows one figure: in the log, in the run summary, and in one
+comment on the pull request that each new push replaces. Once the default branch
+has run, the figure is compared with it. There is no threshold, no history page
+and no outside account.
+
+| Input | Required | Meaning |
+|---|---|---|
+| `pattern` | no, default `coverage-*` | Shell pattern for the names of the artifacts that hold coverage files |
+| `exclude` | no, default empty | octocov path patterns to leave out, one per line |
+| `github-token` | no, default the job token | Reads the artifacts and writes the comment |
+
+Each test job uploads its raw coverage files (LCOV, JaCoCo XML, Cobertura, Go
+profiles), and nothing else, as an artifact:
+
+```yaml
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-go
+          path: ${{ runner.temp }}/coverage/
+          if-no-files-found: ignore
+          retention-days: 1
+```
+
+One job named `coverage` then reports them. It runs on Linux x86_64 and runs no
+code of the change, so it alone holds the permission to write a comment:
+
+```yaml
+  coverage:
+    needs: [unit]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: digital-generalists/ci-workflows/coverage@v1
+```
+
+List `coverage` in `ci-ok.needs` like every other job; it needs no entry in
+`allowed-skips`. It does not turn a run red: without coverage files it prints
+`Coverage: no data`, and every problem inside it, such as a failed download or a
+pull request from a fork that cannot be commented on, is only a warning.
 
 ## Working on this repository
 
@@ -165,7 +326,11 @@ when `scheme` or `destination` is empty.
 for t in tests/test-*.sh; do bash "$t" || break; done
 ```
 
-The workflow also runs `changes`, `gate`, `actionlint` and `zizmor`. Its own
-`ci-ok` does not use `./gate`, so that a broken gate cannot approve itself.
-`xcode-build` is tested with a stand-in for `xcodebuild`; a real build is proven
-by a caller before the tag moves.
+The workflow also runs `changes`, `gate`, `test-count`, `coverage`,
+`actionlint` and `zizmor`. Its own `ci-ok` does not use `./gate`, so that a
+broken gate cannot approve itself. `xcode-build` and `xcode-coverage` are tested
+with stand-ins for `xcodebuild` and `xcrun`; a real run is proven by a caller
+before the tag moves.
+
+This repo shows no coverage figure, because it holds shell scripts and workflow
+actions, not application code.

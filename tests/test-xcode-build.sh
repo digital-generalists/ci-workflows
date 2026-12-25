@@ -143,6 +143,90 @@ run_build project App.xcodeproj App
 unset FAKE_STATUS
 assert "ends with the status of xcodebuild" test "${status}/$(calls)" = "65/1"
 
+[ "${TEST_FORMAT:-}" = tap ] || echo "action test"
+
+DEVICE='platform=iOS Simulator,name=Some Phone,OS=1.0'
+
+# This stand-in also keeps what the step output held when xcodebuild started.
+cat >"${TMP}/bin/xcodebuild" <<'FAKE'
+#!/usr/bin/env bash
+echo call >>"${FAKE_DIR}/calls"
+printf '%s\n' "$@" >"${FAKE_DIR}/args"
+cp "${GITHUB_OUTPUT:-/dev/null}" "${FAKE_DIR}/output-at-start" 2>/dev/null || true
+exit "${FAKE_STATUS:-0}"
+FAKE
+
+# run_action ACTION [DESTINATION]
+run_action() {
+  rm -f "${TMP}/calls" "${TMP}/args" "${TMP}/output-at-start"
+  : >"${TMP}/output"
+  status=0
+  (cd "${TMP}/repo" &&
+    PATH="${TMP}/bin:${PATH}" FAKE_DIR="${TMP}" RUNNER_TEMP="${TMP}/runner" \
+      GITHUB_OUTPUT="${TMP}/output" XCODE_ACTION="$1" \
+      KIND=project PROJ=App.xcodeproj SCHEME=App DEST="${2-${DEVICE}}" \
+      bash "${BUILD}") >"${TMP}/log" 2>&1 || status=$?
+}
+
+result_bundle() {
+  sed -n 's/^result-bundle=//p' "${TMP}/output"
+}
+
+bundle_argument() {
+  [ -f "${TMP}/args" ] && sed -n '/^-resultBundlePath$/{n;p;}' "${TMP}/args"
+}
+
+run_action test
+assert "a test runs xcodebuild once" test "${status}/$(calls)" = "0/1"
+data="$(derived_data)"
+bundle="$(bundle_argument)"
+assert "with coverage, a result bundle, no signing and test" \
+  called_with -project App.xcodeproj -scheme App -destination "${DEVICE}" \
+  -derivedDataPath "${data:-missing}" -enableCodeCoverage YES \
+  -resultBundlePath "${bundle:-missing}" CODE_SIGNING_ALLOWED=NO test
+assert "the result bundle is under RUNNER_TEMP/test-results" \
+  test "${bundle#"${TMP}/runner/test-results/"}" != "${bundle}"
+assert "the result bundle is an .xcresult" test "${bundle%.xcresult}" != "${bundle}"
+assert "xcodebuild is left to create the bundle, in a folder that exists" \
+  test -n "${bundle}" -a ! -e "${bundle}" -a -d "${bundle%/*}"
+assert "the output result-bundle names it" \
+  test -n "${bundle}" -a "$(result_bundle)" = "${bundle}"
+assert "the output is written before xcodebuild starts" \
+  grep -q -x -F "result-bundle=${bundle:-missing}" "${TMP}/output-at-start"
+
+run_action test
+assert "a second test run gets another result bundle" \
+  test -n "$(bundle_argument)" -a "$(bundle_argument)" != "${bundle}"
+
+FAKE_STATUS=65
+export FAKE_STATUS
+run_action test
+unset FAKE_STATUS
+assert "a failed test run ends with the status of xcodebuild" \
+  test "${status}/$(calls)" = "65/1"
+assert "and still names its result bundle" \
+  test -n "$(result_bundle)" -a "$(result_bundle)" = "$(bundle_argument)"
+
+run_action build "${SIMULATOR}"
+data="$(derived_data)"
+assert "action build gives the same arguments as no action" \
+  called_with -project App.xcodeproj -scheme App -destination "${SIMULATOR}" \
+  -derivedDataPath "${data:-missing}" CODE_SIGNING_ALLOWED=NO build
+assert "a build writes no output" test ! -s "${TMP}/output"
+
+# refused_action DESCRIPTION ACTION [DESTINATION]
+refused_action() {
+  local description="$1"
+  shift
+  run_action "$@"
+  assert "${description}: status 2, no xcodebuild and no output" \
+    test "${status}/$(calls)/$(result_bundle)" = "2/0/"
+}
+
+refused_action "a test on a generic destination" test "${SIMULATOR}"
+refused_action "another action" archive
+refused_action "an empty action" ""
+
 [ "${TEST_FORMAT:-}" = tap ] || echo "action.yml"
 for input in kind path scheme destination; do
   assert "declares the input ${input}" grep -q "^  ${input}:$" "${ACTION}"
@@ -151,5 +235,15 @@ assert "the destination defaults to the iOS simulator" \
   grep -q -F "default: ${SIMULATOR}" "${ACTION}"
 assert "runs the script from the action folder" \
   grep -q -F 'run: bash "$GITHUB_ACTION_PATH/xcode-build.sh"' "${ACTION}"
+assert "declares the input action" grep -q "^  action:$" "${ACTION}"
+assert "the action defaults to build" grep -q "^    default: build$" "${ACTION}"
+# shellcheck disable=SC2016
+assert "passes the action to the script" \
+  grep -q -F 'XCODE_ACTION: ${{ inputs.action }}' "${ACTION}"
+# shellcheck disable=SC2016
+assert "gives the result bundle of the script as an output" \
+  grep -q -F 'value: ${{ steps.xcodebuild.outputs.result-bundle }}' "${ACTION}"
+assert "the script step has the id that the output reads" \
+  grep -q -x -e "    - id: xcodebuild" "${ACTION}"
 
 finish
