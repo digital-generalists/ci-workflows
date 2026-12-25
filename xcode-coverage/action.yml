@@ -3,7 +3,7 @@ description: Turns the coverage of an Xcode result bundle into an LCOV file, and
 
 inputs:
   result-bundle:
-    description: Path of the .xcresult, the output result-bundle of xcode-build
+    description: Path of the .xcresult of a test run that collected coverage
     required: true
   output:
     description: LCOV file to write
