@@ -1,12 +1,14 @@
 # ci-workflows
 
-Shared GitHub Actions building blocks. Three composite actions:
+Shared GitHub Actions building blocks. Five composite actions:
 
 | Action | What it does |
 |---|---|
 | `gate` | Turns every job that `ci-ok` needs into one pass or fail |
 | `changes` | Says whether a costly build is needed for the files that changed |
 | `xcode-build` | Builds one Xcode scheme without signing |
+| `test-count` | States how many tests ran and how many were skipped |
+| `coverage` | Shows the coverage of a run, without ever failing it |
 
 ## Referencing these actions
 
@@ -159,13 +161,104 @@ The step fails when `xcodebuild` fails. It ends with status 2, without building,
 when `kind` is something else, when `path` is not a folder in the repository, or
 when `scheme` or `destination` is empty.
 
+## test-count
+
+Run it after the test step, with `if: ${{ !cancelled() }}` so that it also
+reports after a failure. It prints one line to the log and the run summary:
+`Tests ran: 12, skipped: 1 (go)`.
+
+| Input | Required | Meaning |
+|---|---|---|
+| `format` | yes | `junit` (JUnit XML), `jest` (the file of `jest --json`), `go` (events of `go test -json`), `xcresult` (an Xcode result bundle) or `number` |
+| `path` | yes | Report files, one path or glob per line. For `number`, the number itself |
+| `outcome` | yes | `${{ steps.<id>.outcome }}` of the step that ran the tests |
+| `label` | no, default empty | What was tested, shown in brackets |
+
+```yaml
+      - name: Run the tests
+        id: test
+        run: go test -json ./... >"$RUNNER_TEMP/tests.json"
+      - if: ${{ !cancelled() }}
+        uses: digital-generalists/ci-workflows/test-count@v1
+        with:
+          format: go
+          path: ${{ runner.temp }}/tests.json
+          outcome: ${{ steps.test.outcome }}
+          label: go
+```
+
+Counts from several files are added up. Skipped tests are shown separately and
+are never counted as run.
+
+Zero tests is a normal answer only when the test step succeeded: an empty or
+missing report then prints `Tests ran: 0, skipped: 0` and passes. After any
+other outcome, a report without tests or no report at all fails the step, and so
+does a report that cannot be read. A crash is never shown as a run without
+tests.
+
+## coverage
+
+Collects the coverage files of the run, merges them with
+[octocov](https://github.com/k1LoW/octocov) (a fixed release, checked against its
+checksum), and shows one figure: in the log, in the run summary, and in one
+comment on the pull request that each new push replaces. Once the default branch
+has run, the figure is compared with it. There is no threshold, no history page
+and no outside account.
+
+| Input | Required | Meaning |
+|---|---|---|
+| `pattern` | no, default `coverage-*` | Shell pattern for the names of the artifacts that hold coverage files |
+| `exclude` | no, default empty | octocov path patterns to leave out, one per line |
+| `github-token` | no, default the job token | Reads the artifacts and writes the comment |
+
+Each test job uploads its raw coverage files (LCOV, JaCoCo XML, Cobertura, Go
+profiles), and nothing else, as an artifact:
+
+```yaml
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-go
+          path: ${{ runner.temp }}/coverage/
+          if-no-files-found: ignore
+          retention-days: 1
+```
+
+One job named `coverage` then reports them. It runs on Linux x86_64 and runs no
+code of the change, so it alone holds the permission to write a comment:
+
+```yaml
+  coverage:
+    needs: [unit]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: digital-generalists/ci-workflows/coverage@v1
+```
+
+List `coverage` in `ci-ok.needs` like every other job; it needs no entry in
+`allowed-skips`. It does not turn a run red: without coverage files it prints
+`Coverage: no data`, and every problem inside it, such as a failed download or a
+pull request from a fork that cannot be commented on, is only a warning.
+
 ## Working on this repository
 
 ```bash
 for t in tests/test-*.sh; do bash "$t" || break; done
 ```
 
-The workflow also runs `changes`, `gate`, `actionlint` and `zizmor`. Its own
-`ci-ok` does not use `./gate`, so that a broken gate cannot approve itself.
-`xcode-build` is tested with a stand-in for `xcodebuild`; a real build is proven
-by a caller before the tag moves.
+The workflow also runs `changes`, `gate`, `test-count`, `coverage`,
+`actionlint` and `zizmor`. Its own `ci-ok` does not use `./gate`, so that a
+broken gate cannot approve itself. `xcode-build` is tested with a stand-in for
+`xcodebuild`; a real build is proven by a caller before the tag moves.
+
+This repo shows no coverage figure, because it holds shell scripts and workflow
+actions, not application code.
