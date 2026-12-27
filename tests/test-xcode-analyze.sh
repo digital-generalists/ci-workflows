@@ -317,9 +317,14 @@ assert "a finding under an excluded path is left out" is '.head.findings | lengt
 assert "a file under an excluded path is not expected, analyzed or not" no_errors
 assert "nor counted" test "$(examined)" = "Lib/Null.m,PodsOwn/Own.m"
 assert "each exclusion is stated with its number of files" \
-  is '.excluded | join(" + ")' 'Pods/ (2 Objective-C and C files) + vendor.c (1 Objective-C and C file)'
+  is '.excluded | join(" + ")' 'Pods (2 Objective-C and C files) + vendor.c (1 Objective-C and C file)'
 analyze App EXCLUDE=Pods
-assert "a prefix without a slash covers that folder and not a longer name" \
+assert "an exclusion of one call holds for the result, and is stated once" \
+  is '.excluded | join(" + ")' 'Pods (2 Objective-C and C files) + vendor.c (1 Objective-C and C file)'
+assert "the second call brings no error for it" no_errors
+rm -rf "${OUT}"
+analyze App EXCLUDE=Pods
+assert "a prefix covers that folder and not a longer name" \
   test "$(examined)/$(q '.excluded | join("")')" = \
   "Lib/Null.m,PodsOwn/Own.m/Pods (2 Objective-C and C files)"
 
@@ -416,7 +421,7 @@ assert "a later good call does not remove the error" has_error 'ended with statu
 repo Lib/Null.m
 analyze App
 assert "the result already says that the analysis did not finish while it runs" \
-  jq -e 'any(.errors[]; contains("did not finish"))' "${TMP}/result-at-start" -e
+  test "$(jq -r 'any(.errors[]; contains("did not finish"))' "${TMP}/result-at-start" 2>/dev/null)" = true
 assert "and no longer says so afterwards" not has_error 'did not finish'
 
 repo Lib/Null.m Lib/Bad.m
@@ -480,6 +485,7 @@ for input in kind path scheme destination exclude output; do
 done
 assert "the destination defaults to the iOS simulator" \
   grep -q -F "default: ${SIMULATOR}" "${ACTION}"
+# shellcheck disable=SC2016
 assert "runs the script from the action folder" \
   grep -q -F 'run: bash "$GITHUB_ACTION_PATH/xcode-analyze.sh"' "${ACTION}"
 for pair in KIND:kind PROJ:path SCHEME:scheme DEST:destination EXCLUDE:exclude OUTPUT:output; do
