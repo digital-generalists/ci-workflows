@@ -338,6 +338,8 @@ scheme Two 'Other App/Two.mm' 'Lib/Shared.m|unix.Malloc@Lib/Shared.m:4:2:s1'
 analyze One
 assert "after the first of two schemes, the other's file is missing" \
   has_error 'Other App/Two.mm is tracked and was not analyzed'
+assert "the log says that the count may still grow" \
+  logged 'counted over every call with this output folder so far'
 analyze Two
 assert "the second call completes the count" no_errors
 assert "a file that two schemes compile counts once" \

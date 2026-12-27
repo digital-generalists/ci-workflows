@@ -284,6 +284,7 @@ def report(result):
     high = sum(f["count"] for f in findings if f["severity"] == "high")
     token = f"xcode-analyze-{secrets.token_hex(16)}"
     print(f"::stop-commands::{token}")
+    print("xcode-analyze: counted over every call with this output folder so far")
     print(f"xcode-analyze: {result['covers']}")
     print(f"xcode-analyze: {counted(sum(f['count'] for f in findings), 'finding')}, {high} high")
     for line in result["excluded"]:
