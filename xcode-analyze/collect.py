@@ -31,7 +31,8 @@ SOURCES = EXPECTED + (".cpp", ".cc", ".cxx")
 # Memory, null and security checks. Dead code, optional checks, localizability
 # and names that are not known here are only listed.
 HIGH_PREFIXES = ("core.", "unix.", "osx.", "security.", "cplusplus.")
-HIGH_NAMES = ("nullability.NullPassedToNonnull",)
+# The owner decided that a null return is high: it breaks what the method promises callers.
+HIGH_NAMES = ("nullability.NullPassedToNonnull", "nullability.NullReturnedFromNonnull")
 RANK = {"high": 1, "medium": 3}
 
 
