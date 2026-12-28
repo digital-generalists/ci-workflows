@@ -349,3 +349,5 @@ before the tag moves.
 
 This repo shows no coverage figure, because it holds shell scripts and workflow
 actions, not application code.
+
+Canary: a documentation-only change.
