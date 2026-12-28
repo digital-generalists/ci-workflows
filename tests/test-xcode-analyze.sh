@@ -237,11 +237,15 @@ not() {
 section "severity"
 
 HIGH_CHECKS="core.NullDereference unix.Malloc osx.cocoa.RetainCount security.insecureAPI.strcpy
-cplusplus.NewDelete nullability.NullPassedToNonnull core.DivideZero"
+cplusplus.NewDelete nullability.NullPassedToNonnull nullability.NullReturnedFromNonnull
+core.DivideZero"
+# A value that may be null is not one that is null, and a name is compared whole.
 LOW_CHECKS="deadcode.DeadStores optin.performance.GCDAntipattern
 optin.osx.cocoa.localizability.NonLocalizedStringChecker
 osx.cocoa.localizability.EmptyLocalizationContextChecker
-nullability.NullReturnedFromNonnull alpha.core.CastSize valist.Uninitialized unix"
+nullability.NullableReturnedFromNonnull nullability.NullablePassedToNonnull
+nullability.NullPassedToNonnullish nullability.NullReturnedFromNonnullish
+alpha.core.CastSize valist.Uninitialized unix"
 
 repo Lib/Null.m
 spec='Lib/Null.m'
