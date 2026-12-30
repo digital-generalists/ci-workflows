@@ -1,6 +1,7 @@
 # ci-workflows
 
-Shared GitHub Actions building blocks. Ten composite actions:
+Shared GitHub Actions building blocks: ten composite actions, and the
+[Renovate presets](#renovate-presets).
 
 | Action | What it does |
 |---|---|
@@ -23,8 +24,8 @@ Use the `v1` tag:
 uses: digital-generalists/ci-workflows/gate@v1
 ```
 
-The tag is for these actions only. Third-party actions stay pinned to a full
-commit hash, with the version in a comment.
+The tag is for these actions and the Renovate presets only. Third-party actions
+stay pinned to a full commit hash, with the version in a comment.
 
 `v1` moves only after this repository's own `ci-ok` check passes, one caller has
 passed with the new commit, and the owner approves. Until a change has been
@@ -814,6 +815,40 @@ file of another job:
 The job `security` then has `needs: [xcode]`, `if: ${{ !cancelled() }}` and
 `actions: read`, and gives `security-report` the inputs
 `artifacts: security-xcode` and `needs: ${{ toJSON(needs) }}`.
+
+## Renovate presets
+
+Two files in `renovate/` hold the rules for dependency updates. Renovate reads
+them; no action uses them. A private repository runs the bot.
+
+| Preset | Listed by | What it does |
+|---|---|---|
+| `base` | every repository with Renovate | Updates on Mondays, once a version is 7 days old. Patches, and minors from 1.0 up, share one pull request. At most four other and four security pull requests are open. Merges nothing by itself |
+| `held` | every repository with Renovate | Keeps these out of the shared pull request, each on its own branch: majors, minors of `0.x` packages, GitHub Actions, Terraform providers, database images and packages, and minors of Python and Go |
+
+A repository refers to them in its `renovate.json`, at the `v1` tag:
+
+```json
+{
+  "extends": [
+    "github>digital-generalists/ci-workflows//renovate/base#v1",
+    "github>digital-generalists/ci-workflows//renovate/held#v1"
+  ]
+}
+```
+
+- **Keep this order: `base`, `held`.** A later rule wins.
+- There is no `safe` preset, so nothing merges itself. The owner merges every
+  update.
+- A repository's own rules come after both and win over them. A rule there that
+  turns merging on can undo `held`.
+- A security fix does not wait 7 days. `held` applies to it like to any update.
+- `v1` moves for a preset under the same rules as for an action. Until then, try
+  a change by referring to its full commit hash in place of `v1`.
+
+`tests/test-renovate-presets.sh` fails when a change to a preset would let an
+update merge itself. A preset that is changed on purpose needs the same change in
+the test.
 
 ## When the check is red
 
